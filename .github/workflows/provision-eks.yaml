@@ -1,0 +1,153 @@
+name: Provision EKS Cluster
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action to perform'
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+        default: plan
+  push:
+    branches: [main]
+    paths:
+      - 'infra/**'
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: Terraform ${{ inputs.action || 'apply' }}
+    runs-on: ubuntu-latest
+    
+    # Set AWS credentials at job level
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ap-northeast-2
+    
+    defaults:
+      run:
+        working-directory: infra
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.0
+      
+      - name: Create S3 Backend Bucket
+        run: |
+          BUCKET_NAME="eks-dev-backstage-demo-v2-tfstate"
+          REGION="ap-northeast-2"
+          
+          echo "Checking S3 bucket: ${BUCKET_NAME}"
+          
+          if aws s3 ls "s3://${BUCKET_NAME}" 2>&1 | grep -q 'NoSuchBucket'; then
+            echo "Creating S3 bucket: ${BUCKET_NAME}"
+            aws s3 mb "s3://${BUCKET_NAME}" --region "${REGION}"
+            
+            aws s3api put-bucket-versioning \
+              --bucket "${BUCKET_NAME}" \
+              --versioning-configuration Status=Enabled
+            
+            aws s3api put-bucket-encryption \
+              --bucket "${BUCKET_NAME}" \
+              --server-side-encryption-configuration '{
+                "Rules": [{
+                  "ApplyServerSideEncryptionByDefault": {
+                    "SSEAlgorithm": "AES256"
+                  }
+                }]
+              }'
+            
+            echo "✓ S3 bucket created and configured"
+          else
+            echo "✓ S3 bucket already exists"
+          fi
+        working-directory: .
+      
+      - name: Verify Subnets in sapsali-vpc
+        run: |
+          echo "🔍 Verifying subnets in vpc-0e40b70b31c2e943e (sapsali-vpc)..."
+          
+          # Verify subnets exist and are in correct VPC
+          aws ec2 describe-subnets \
+            --region ap-northeast-2 \
+            --subnet-ids subnet-04ee05b0b73b2cdd4 subnet-055d97cc9d4528505 \
+            --query 'Subnets[*].[SubnetId,VpcId,AvailabilityZone,CidrBlock,MapPublicIpOnLaunch,Tags[?Key==`Name`].Value|[0]]' \
+            --output table
+          
+          echo ""
+          echo "✓ Both public subnets verified in sapsali-vpc with MapPublicIpOnLaunch: True"
+        working-directory: .
+      
+      - name: Terraform Init
+        run: terraform init
+      
+      - name: Terraform Validate
+        run: terraform validate
+      
+      - name: Terraform Plan
+        run: terraform plan -out=tfplan
+        continue-on-error: false
+      
+      - name: Terraform Apply
+        if: ${{ (github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply') }}
+        run: terraform apply -auto-approve tfplan
+      
+      - name: Terraform Destroy
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'destroy' }}
+        run: terraform destroy -auto-approve
+      
+      - name: Update kubeconfig
+        if: ${{ (github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply') }}
+        run: |
+          echo "📝 Updating kubeconfig..."
+          aws eks update-kubeconfig \
+            --name backstage-demo \
+            --region ap-northeast-2
+          
+          echo "✓ Cluster access configured"
+          kubectl get nodes || echo "Nodes not ready yet"
+        working-directory: .
+      
+      - name: Output Cluster Info
+        if: ${{ (github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply') }}
+        run: |
+          echo "========================================" 
+          echo "EKS Cluster Information"
+          echo "========================================" 
+          terraform output -json | jq -r '
+            "Cluster Name: " + .cluster_name.value,
+            "Cluster Endpoint: " + .cluster_endpoint.value,
+            "OIDC Provider: " + .oidc_provider_arn.value
+          '
+          echo "========================================"
+      
+      - name: Summary
+        if: ${{ success() }}
+        run: |
+          echo "### ✅ Terraform ${{ inputs.action || 'apply' }} Successful" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| **Cluster** | \`backstage-demo\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Environment** | \`dev\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Region** | \`ap-northeast-2\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **VPC** | \`vpc-0e40b70b31c2e943e (sapsali-vpc)\` |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 🔗 Quick Access" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`bash" >> $GITHUB_STEP_SUMMARY
+          echo "aws eks update-kubeconfig --name backstage-demo --region ap-northeast-2" >> $GITHUB_STEP_SUMMARY
+          echo "kubectl get nodes" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY

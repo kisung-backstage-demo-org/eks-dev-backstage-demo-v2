@@ -1,0 +1,36 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: "eks-dev-backstage-demo-v2"
+  title: "EKS: backstage-demo (v2)"
+  description: "Production-ready EKS cluster managed by Terraform"
+  tags:
+    - aws
+    - eks
+    - kubernetes
+    - terraform
+    - v2
+    - "dev"
+  annotations:
+    github.com/project-slug: "kisung-backstage-demo-org/eks-dev-backstage-demo-v2"
+    backstage.io/techdocs-ref: dir:.
+    aws.amazon.com/eks-cluster-name: "backstage-demo"
+    aws.amazon.com/region: "ap-northeast-2"
+    eks.aws.amazon.com/version: "1.31"
+    eks.aws.amazon.com/instance-type: "t3.medium"
+    eks.aws.amazon.com/node-count: "2-4"
+  links:
+    - url: "https://console.aws.amazon.com/eks/home?region=ap-northeast-2#/clusters/backstage-demo"
+      title: AWS EKS Console
+      icon: dashboard
+    - url: "https://github.com/kisung-backstage-demo-org/eks-dev-backstage-demo-v2/actions"
+      title: GitHub Actions
+      icon: github
+    - url: "https://github.com/kisung-backstage-demo-org/eks-dev-backstage-demo-v2"
+      title: Source Code
+      icon: code
+spec:
+  type: kubernetes-cluster
+  owner: "team:platform"
+  lifecycle: "dev"
+  system: platform

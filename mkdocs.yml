@@ -1,0 +1,19 @@
+site_name: 'EKS: backstage-demo Documentation'
+site_description: 'Production-ready EKS cluster documentation'
+
+nav:
+  - Home: index.md
+
+theme:
+  name: material
+  palette:
+    primary: indigo
+    accent: light blue
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+
+plugins:
+  - techdocs-core
